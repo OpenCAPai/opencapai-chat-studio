@@ -1,0 +1,33 @@
+# CODEOWNERS
+#
+# This file defines the default reviewers for pull requests.
+# GitHub will automatically request reviews from the listed owners
+# when a PR touches the corresponding paths.
+#
+# Syntax: <path-pattern>  <@owner-or-team> [<@additional-owner> ...]
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+#
+
+# Default owner for everything not matched by a more specific rule
+*                           @OpenCAPai/maintainers
+
+# Core service layer
+/srv/                       @OpenCAPai/maintainers
+
+# Database schema
+/db/                        @OpenCAPai/maintainers
+
+# Frontend application
+/app/                       @OpenCAPai/maintainers
+
+# CI/CD and GitHub configuration – require extra scrutiny
+/.github/                   @OpenCAPai/maintainers
+
+# Security-sensitive files
+/xs-security.json           @OpenCAPai/maintainers
+/.env.example               @OpenCAPai/maintainers
+/SECURITY.md                @OpenCAPai/maintainers
+
+# Dependency manifests
+/package.json               @OpenCAPai/maintainers
+/package-lock.json          @OpenCAPai/maintainers

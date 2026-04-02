@@ -1,0 +1,33 @@
+name: Dependency Review
+
+# Runs on every pull request to detect newly introduced dependencies
+# with known vulnerabilities (CVEs) or incompatible licences.
+# https://github.com/actions/dependency-review-action
+
+on:
+  pull_request:
+    branches:
+      - main
+
+# Minimal permissions: only read repository contents
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          # Fail the check if any dependency with HIGH or CRITICAL severity is introduced.
+          # Change to 'critical' for a more permissive threshold.
+          fail-on-severity: high
+
+          # Fail if a dependency with an incompatible licence is introduced.
+          # Apache-2.0 is this project's licence; the list below covers common
+          # copyleft licences that are incompatible with Apache-2.0 distribution.
+          deny-licenses: GPL-2.0, GPL-3.0, LGPL-2.0, LGPL-2.1, LGPL-3.0, AGPL-3.0
