@@ -6,197 +6,226 @@
     xmlns:l="sap.ui.layout"
     xmlns:core="sap.ui.core"
     height="100%"
+    displayBlock="true"
 >
-    <App id="chatApp">
-        <Page
-            showHeader="true"
-            enableScrolling="false"
-            class="sapUiNoContentPadding"
-            id="chatApp-page"
-        >
-            <customHeader>
-                <Bar id="chatApp-page-bar">
-                    <contentLeft>
-                        <Title id="chatApp-page-title"
-                            text="OpenCAP AI Chat Studio"
-                            class="sapUiSmallMarginBegin"
-                        />
-                    </contentLeft>
-                    <contentRight>
-                        <Button
-                        id="chatApp-page-button-new"
-                            icon="sap-icon://add"
-                            text="New Chat"
-                            press=".onNewChat"
-                        />
-                        <Button
-                        id="chatApp-page-button-import"
-                            icon="sap-icon://upload"
-                            tooltip="Import Conversation"
-                            press=".onImportConversation"
-                        />
-                        <Button
-                        id="chatApp-page-button-setting"
-                            icon="sap-icon://settings"
-                            press=".onOpenSettings"
-                        />
-                        <Avatar
-                        id="chatApp-page-button-avatar"
-                            initials="{= ${ui>/userInfo/name} ? ${ui>/userInfo/name}.substring(0, 2).toUpperCase() : '??' }"
-                            backgroundColor="Accent6"
-                            class="sapUiSmallMarginEnd"
-                            displaySize="S"
-                            press=".onAvatarPress"
-                        />
-                    </contentRight>
-                </Bar>
-            </customHeader>
-            <content>
-                <l:Splitter height="100%" id="chatApp-page-button-spiltter">
-                    <List
-                        id="conversationList"
-                        headerText="Conversations"
-                        mode="SingleSelectMaster"
-                        selectionChange=".onConversationSelect"
-                        items="{
-                            path: '/Conversations',
-                            sorter: { path: 'modifiedAt', descending: true }
-                        }"
-                    >
-                        <layoutData>
-                            <l:SplitterLayoutData size="25%" id="chatApp-page-button-splitter-layout" />
-                        </layoutData>
-                        <items>
-                            <CustomListItem type="Active" id="chatApp-page-button-custome-line">
-                                <HBox id="chatApp-page-button-hbox"
-                                    alignItems="Center"
-                                    justifyContent="SpaceBetween"
-                                    class="sapUiSmallMargin"
-                                >
-                                    <VBox id="_IDGenVBox1">
-                                        <Title id="_IDGenTitle" text="{title}" />
-                                        <Text id="_IDGenText"
-                                            text="{model}"
-                                            class="italicText"
-                                        />
-                                    </VBox>
-                                    <HBox id="_IDGenHBox">
-                                        <Button id="_IDGenButton"
-                                            icon="sap-icon://edit"
-                                            type="Transparent"
-                                            tooltip="Edit Title"
-                                            press=".onEditTitle"
-                                        />
-                                        <Button id="_IDGenButtonExport"
-                                            icon="sap-icon://download"
-                                            type="Transparent"
-                                            tooltip="Export Conversation"
-                                            press=".onExportConversation"
-                                        />
-                                        <Button id="_IDGenButton1"
-                                            icon="sap-icon://delete"
-                                            type="Transparent"
-                                            tooltip="Delete Conversation"
-                                            press=".onDeleteConversation"
-                                        />
-                                    </HBox>
-                                </HBox>
-                            </CustomListItem>
-                        </items>
-                    </List>
-                    <Page id="chatPage" showHeader="false" showFooter="true">
-                        <layoutData>
-                            <l:SplitterLayoutData id="_IDGenSplitterLayoutData" size="75%" />
-                        </layoutData>
-                        <content>
-                            <ScrollContainer
-                                id="scrollContainer"
-                                height="100%"
+    <App id="chatApp" height="100%">
+        <pages>
+            <Page
+                id="mainPage"
+                showHeader="true"
+                enableScrolling="false"
+                class="sapUiNoContentPadding"
+            >
+                <customHeader>
+                    <Bar id="mainBar">
+                        <contentLeft>
+                            <core:Icon src="sap-icon://ai" size="1.5rem" color="Default" class="sapUiSmallMarginEnd" />
+                            <Title text="{i18n>appTitle}" level="H4" />
+                        </contentLeft>
+                        <contentRight>
+                            <Button
+                                id="btnNewChat"
+                                icon="sap-icon://add"
+                                text="{i18n>newChat}"
+                                type="Emphasized"
+                                press=".onNewChat"
+                                tooltip="{i18n>newChat}"
+                            />
+                            <Button
+                                id="btnImport"
+                                icon="sap-icon://upload"
+                                type="Transparent"
+                                tooltip="{i18n>importConversation}"
+                                press=".onImportConversation"
+                            />
+                            <Button
+                                id="btnAddModel"
+                                icon="sap-icon://add"
+                                type="Transparent"
+                                tooltip="{i18n>addModel}"
+                                press=".onAddModel"
+                            />
+                            <Button
+                                id="btnModels"
+                                icon="sap-icon://customize"
+                                type="Transparent"
+                                tooltip="{i18n>manageModels}"
+                                press=".onOpenModels"
+                            />
+                            <Button
+                                id="btnSettings"
+                                icon="sap-icon://settings"
+                                type="Transparent"
+                                tooltip="{i18n>settings}"
+                                press=".onOpenSettings"
+                            />
+                            <Avatar
+                                id="userAvatar"
+                                initials="{= ${ui>/userInfo/name} ? ${ui>/userInfo/name}.substring(0,2).toUpperCase() : '??' }"
+                                backgroundColor="Accent6"
+                                displaySize="S"
+                                press=".onAvatarPress"
+                                class="sapUiSmallMarginEnd"
+                            />
+                        </contentRight>
+                    </Bar>
+                </customHeader>
+                <content>
+                    <l:Splitter id="mainSplitter" height="100%">
+                        <VBox id="sidebarPanel" height="100%" class="ocaiSidebar">
+                            <layoutData>
+                                <l:SplitterLayoutData size="280px" minSize="200" />
+                            </layoutData>
+                            <SearchField
+                                id="conversationSearch"
+                                placeholder="{i18n>searchPlaceholder}"
+                                search=".onSearchConversations"
+                                liveChange=".onSearchConversations"
                                 width="100%"
-                                vertical="true"
-                                horizontal="false"
+                                class="ocaiSearchField"
+                            />
+                            <List
+                                id="conversationList"
+                                mode="SingleSelectMaster"
+                                selectionChange=".onConversationSelect"
+                                noDataText="{i18n>noConversations}"
+                                growing="true"
+                                growingThreshold="30"
+                                class="ocaiConversationList"
+                                items="{
+                                    path: '/Conversations',
+                                    sorter: { path: 'modifiedAt', descending: true }
+                                }"
                             >
-                                <VBox id="_IDGenVBox2">
-                                    <List
-                                        id="messageList"
-                                        showSeparators="None"
-                                        noDataText="No messages yet. Start a conversation!"
-                                        class="sapUiSmallMarginTop"
-                                    >
-                                    </List>
-                                    <HBox id="_IDGenHBox1"
-                                        visible="{ui>/isStreaming}"
-                                        class="sapUiSmallMargin"
-                                    >
-                                        <VBox id="_IDGenVBox3"
-                                            class="chatBubble assistantBubble streamingBubble"
-                                        >
-                                            <HBox id="_IDGenHBox2"
-                                                justifyContent="SpaceBetween"
-                                                alignItems="Center"
-                                                width="100%"
-                                            >
-                                                <Label id="_IDGenLabel"
-                                                    text="assistant"
-                                                    design="Bold"
-                                                />
-                                                <Button id="_IDGenButton2"
-                                                    icon="sap-icon://stop"
+                                <items>
+                                    <CustomListItem type="Active" class="ocaiConversationItem">
+                                        <HBox alignItems="Center" justifyContent="SpaceBetween" class="sapUiSmallMarginBeginEnd sapUiTinyMarginTopBottom">
+                                            <VBox class="ocaiConversationInfo">
+                                                <Text text="{title}" maxLines="1" class="ocaiConversationTitle" />
+                                                <Text text="{model}" class="ocaiConversationModel" />
+                                            </VBox>
+                                            <HBox class="ocaiConversationActions">
+                                                <Button
+                                                    icon="sap-icon://edit"
                                                     type="Transparent"
-                                                    press=".onStopStreaming"
+                                                    tooltip="{i18n>renameConversation}"
+                                                    press=".onEditTitle"
+                                                    class="ocaiActionBtn"
+                                                />
+                                                <Button
+                                                    icon="sap-icon://download"
+                                                    type="Transparent"
+                                                    tooltip="{i18n>exportConversation}"
+                                                    press=".onExportConversation"
+                                                    class="ocaiActionBtn"
+                                                />
+                                                <Button
+                                                    icon="sap-icon://delete"
+                                                    type="Transparent"
+                                                    tooltip="{i18n>deleteConversation}"
+                                                    press=".onDeleteConversation"
+                                                    class="ocaiActionBtn ocaiDeleteBtn"
                                                 />
                                             </HBox>
-                                            <FormattedText id="_IDGenText1"
-                                                htmlText="{ui>/streamingText}"
-                                            />
-                                            <HBox id="_IDGenHBox3"
-                                                alignItems="Center"
-                                                class="sapUiTinyMarginTop"
-                                                visible="{= ${ui>/streamingText} === '' }"
-                                            >
-                                                <BusyIndicator id="_IDGenBusyIndicator"
-                                                    class="sapUiTinyMarginEnd"
-                                                />
-                                                <FormattedText id="_IDGenFormattedText"
-                                                    htmlText="&lt;i&gt;AI is thinking...&lt;/i&gt;"
-                                                />
-                                            </HBox>
-                                        </VBox>
-                                    </HBox>
-                                </VBox>
-                            </ScrollContainer>
-                        </content>
-                        <footer>
-                            <Toolbar id="_IDGenToolbar"
-                                height="auto"
-                                class="sapUiTinyMarginTopBottom"
-                            >
-                                <Button
-                                    id="modelSelectButton"
-                                    text="No model"
-                                    press=".onSelectModel"
-                                    type="Transparent"
-                                />
-                                <TextArea
-                                    id="chatInput"
-                                    rows="1"
+                                        </HBox>
+                                    </CustomListItem>
+                                </items>
+                            </List>
+                            <VBox class="ocaiSidebarFooter">
+                                <HBox alignItems="Center" class="sapUiSmallMargin">
+                                    <core:Icon src="sap-icon://person-placeholder" size="1.5rem" class="sapUiSmallMarginEnd" />
+                                    <VBox>
+                                        <Text text="{ui>/userInfo/name}" class="ocaiUserName" />
+                                        <Text text="{ui>/userInfo/email}" class="ocaiUserEmail" />
+                                    </VBox>
+                                </HBox>
+                            </VBox>
+                        </VBox>
+                        <Page
+                            id="chatPage"
+                            showHeader="false"
+                            showFooter="true"
+                            enableScrolling="false"
+                        >
+                            <content>
+                                <ScrollContainer
+                                    id="scrollContainer"
+                                    height="100%"
                                     width="100%"
-                                    placeholder="Type your message here..."
-                                    growing="true"
-                                    growingMaxLines="5"
-                                />
-                                <Button
-                                    id="sendButton"
-                                    enabled="{= !${ui>/isStreaming} }"
-                                    icon="sap-icon://paper-plane"
-                                    type="Emphasized"
-                                    press=".onSendMessage"
-                                />
-                            </Toolbar>
-                        </footer>
-                    </Page>
-                </l:Splitter>
-            </content>
-        </Page>
+                                    vertical="true"
+                                    horizontal="false"
+                                >
+                                    <VBox id="messagesVBox" class="ocaiMessagesContainer">
+                                        <List
+                                            id="messageList"
+                                            showSeparators="None"
+                                            noDataText="{i18n>noMessages}"
+                                            class="ocaiMessageList"
+                                        />
+                                        <HBox
+                                            id="streamingBox"
+                                            visible="{ui>/isStreaming}"
+                                            class="sapUiSmallMarginBeginEnd sapUiSmallMarginBottom"
+                                        >
+                                            <VBox class="ocaiChatBubble ocaiAssistantBubble ocaiStreamingBubble">
+                                                <HBox justifyContent="SpaceBetween" alignItems="Center" width="100%">
+                                                    <Label text="assistant" design="Bold" class="ocaiRoleLabel" />
+                                                    <Button
+                                                        icon="sap-icon://stop"
+                                                        type="Transparent"
+                                                        tooltip="{i18n>stopStreaming}"
+                                                        press=".onStopStreaming"
+                                                    />
+                                                </HBox>
+                                                <FormattedText htmlText="{ui>/streamingText}" class="ocaiMessageText" />
+                                                <HBox
+                                                    alignItems="Center"
+                                                    class="sapUiTinyMarginTop"
+                                                    visible="{= ${ui>/streamingText} === '' }"
+                                                >
+                                                    <BusyIndicator class="sapUiTinyMarginEnd" size="1rem" />
+                                                    <Text text="{i18n>aiThinking}" class="ocaiThinkingText" />
+                                                </HBox>
+                                            </VBox>
+                                        </HBox>
+                                    </VBox>
+                                </ScrollContainer>
+                            </content>
+                            <footer>
+                                <Toolbar id="inputToolbar" height="auto" class="ocaiInputToolbar">
+                                    <Button
+                                        id="modelSelectButton"
+                                        text="{ui>/selectedModelName}"
+                                        icon="sap-icon://customize"
+                                        press=".onSelectModel"
+                                        type="Transparent"
+                                        tooltip="{i18n>selectModel}"
+                                    />
+                                    <ToolbarSeparator />
+                                    <TextArea
+                                        id="chatInput"
+                                        rows="1"
+                                        width="100%"
+                                        placeholder="{i18n>chatInputPlaceholder}"
+                                        growing="true"
+                                        growingMaxLines="6"
+                                        class="ocaiTextInput"
+                                    />
+                                    <Button
+                                        id="sendButton"
+                                        icon="sap-icon://paper-plane"
+                                        type="Emphasized"
+                                        enabled="{= !${ui>/isStreaming} }"
+                                        press=".onSendMessage"
+                                        tooltip="{i18n>sendMessage}"
+                                        class="ocaiSendBtn"
+                                    />
+                                </Toolbar>
+                            </footer>
+                        </Page>
+                    </l:Splitter>
+                </content>
+            </Page>
+        </pages>
     </App>
 </mvc:View>

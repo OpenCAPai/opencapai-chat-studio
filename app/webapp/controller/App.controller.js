@@ -1,1568 +1,679 @@
-sap.ui.define(
-  [
-    "sap/ui/core/mvc/Controller",
-    "sap/m/MessageToast",
-    "sap/m/Dialog",
-    "sap/m/List",
-    "sap/m/StandardListItem",
-    "sap/m/CustomListItem",
-    "sap/m/Button",
-    "sap/m/Input",
-    "sap/m/TextArea",
-    "sap/m/VBox",
-    "sap/m/HBox",
-    "sap/m/Text",
-    "sap/m/Label",
-    "sap/ui/core/Configuration",
-    "sap/ui/model/Sorter",
-    "sap/ui/model/json/JSONModel",
-    "sap/m/ActionSheet",
-    "sap/ui/core/CustomData",
-  ],
-  function (
-    Controller,
-    MessageToast,
-    Dialog,
-    List,
-    StandardListItem,
-    CustomListItem,
-    Button,
-    Input,
-    TextArea,
-    VBox,
-    HBox,
-    Text,
-    Label,
-    Configuration,
-    Sorter,
-    JSONModel,
-    ActionSheet,
-    CustomData,
-  ) {
-    "use strict";
+sap.ui.define([
+  "sap/ui/core/mvc/Controller",
+  "sap/m/MessageToast",
+  "sap/m/MessageBox",
+  "sap/m/Dialog",
+  "sap/m/List",
+  "sap/m/StandardListItem",
+  "sap/m/CustomListItem",
+  "sap/m/Button",
+  "sap/m/Input",
+  "sap/m/TextArea",
+  "sap/m/Select",
+  "sap/m/SelectDialog",
+  "sap/m/Switch",
+  "sap/m/VBox",
+  "sap/m/HBox",
+  "sap/m/Text",
+  "sap/m/Label",
+  "sap/m/FormattedText",
+  "sap/m/ObjectStatus",
+  "sap/ui/core/Item",
+  "sap/ui/model/json/JSONModel",
+  "sap/ui/model/Filter",
+  "sap/ui/model/FilterOperator",
+  "sap/ui/model/Sorter"
+], function (Controller, MessageToast, MessageBox, Dialog, List, StandardListItem,
+  CustomListItem, Button, Input, TextArea, Select, SelectDialog, Switch, VBox, HBox, Text, Label,
+  FormattedText, ObjectStatus, Item, JSONModel, Filter, FilterOperator, Sorter) {
+  "use strict";
 
-    return Controller.extend("sap.cap.ai.chat.controller.App", {
-      onInit: function () {
-        this._selectedConversationId = null;
-        this._selectedModel = null;
-        this._streamingInterval = null;
+  const CAT = {
+    "sap-abap": "SAP AI Core",
+    "claude-anthropic": "Claude (Anthropic)",
+    "openai-gpt": "OpenAI GPT",
+    "gemini": "Google Gemini",
+    "custom": "Custom"
+  };
 
-        const oUiModel = new JSONModel({
-          isStreaming: false,
-          streamingText: "",
-          currentTheme: "system",
-          aiCoreConfig: {
-            endpoint: "",
-            resourceGroup: "",
-            token: "",
-          },
-          availableModels: [],
-          oauth2Providers: [],
-          userInfo: {
-            id: "",
-            name: "Loading...",
-            email: "",
-            roles: [],
-          },
-        });
-        this.getView().setModel(oUiModel, "ui");
-        this._loadUserInfo();
-        this._loadAICoreConfig();
-        this._loadModels();
-        this._loadOAuth2Providers();
-        this._applySystemTheme();
+  function mkBtn(cfg) { return new Button(cfg); }
+  function mkVBox(items, cls) { var v = new VBox({ items: items }); if (cls) v.addStyleClass(cls); return v; }
+  function mkHBox(items, cls) { var v = new HBox({ items: items }); if (cls) v.addStyleClass(cls); return v; }
+  function mkLbl(text, cls) { var l = new Label({ text: text }); if (cls) l.addStyleClass(cls); return l; }
+  function mkTxt(text, cls) { var t = new Text({ text: text }); if (cls) t.addStyleClass(cls); return t; }
+  function mkInput(cfg) { return new Input(cfg); }
 
-        this._setupKeyboardShortcuts();
+  function i18n(oView, key) {
+    var oBundle = oView.getModel("i18n");
+    return oBundle ? oBundle.getResourceBundle().getText(key) : key;
+  }
 
-        window
-          .matchMedia("(prefers-color-scheme: dark)")
-          .addEventListener("change", () => {
-            if (
-              this.getView().getModel("ui").getProperty("/currentTheme") ===
-              "system"
-            ) {
-              this._applySystemTheme();
-            }
-          });
-      },
+  return Controller.extend("sap.cap.ai.chat.controller.App", {
 
-      _setupKeyboardShortcuts: function () {
-        document.addEventListener("keydown", (oEvent) => {
-          if ((oEvent.ctrlKey || oEvent.metaKey) && oEvent.key === "Enter") {
-            oEvent.preventDefault();
-            this.onSendMessage();
-          } else if ((oEvent.ctrlKey || oEvent.metaKey) && oEvent.key === "n") {
-            oEvent.preventDefault();
-            this.onNewChat();
-          } else if ((oEvent.ctrlKey || oEvent.metaKey) && oEvent.key === "k") {
-            oEvent.preventDefault();
-            MessageToast.show("Search feature coming soon!");
-          } else if (oEvent.key === "Escape") {
-            const oUiModel = this.getView().getModel("ui");
-            if (oUiModel.getProperty("/isStreaming")) {
-              oEvent.preventDefault();
-              this.onStopStreaming();
-            }
+    onInit: function () {
+      this._convId = null;
+      this._model = null;
+      this._streamInterval = null;
+      this._settingsDlg = null;
+      this._modelsDlg = null;
+      this._modelsList = null;
+
+      var oUi = new JSONModel({
+        isStreaming: false, streamingText: "", selectedModelName: "",
+        aiCoreConfig: { endpoint: "", resourceGroup: "default", token: "" },
+        availableModels: [], oauth2Providers: [],
+        userInfo: { id: "", name: "Loading...", email: "", roles: [] },
+        darkMode: window.matchMedia("(prefers-color-scheme: dark)").matches,
+        systemPrompt: "",
+        temperature: 0.7,
+        maxTokens: 2048,
+        language: new URLSearchParams(window.location.search).get("sap-language") ||
+          localStorage.getItem("ocai-language") ||
+          sap.ui.getCore().getConfiguration().getLanguage() || "en"
+      });
+      this.getView().setModel(oUi, "ui");
+      oUi.setProperty("/selectedModelName", i18n(this.getView(), "selectModel"));
+
+      this._loadUserInfo();
+      this._loadAICoreConfig();
+      this._loadModels();
+      this._loadOAuth2Providers();
+      this._applyTheme();
+      this._setupKeys();
+
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", this._applyTheme.bind(this));
+    },
+
+    _setupKeys: function () {
+      var that = this;
+      document.addEventListener("keydown", function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); that.onSendMessage(); }
+        else if ((e.ctrlKey || e.metaKey) && e.key === "n") { e.preventDefault(); that.onNewChat(); }
+        else if (e.key === "Escape") { that._closeDlgs(); }
+      });
+    },
+
+    _closeDlgs: function () {
+      [this._settingsDlg, this._modelsDlg].forEach(function (d) { if (d && d.isOpen()) d.close(); });
+    },
+
+    _applyTheme: function () {
+      var oUi = this.getView() && this.getView().getModel("ui");
+      var bDark = oUi ? oUi.getProperty("/darkMode") : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      sap.ui.getCore().applyTheme(bDark ? "sap_horizon_dark" : "sap_horizon");
+    },
+
+    _loadUserInfo: function () {
+      var oUi = this.getView().getModel("ui");
+      fetch("/odata/v4/chat/getUserInfo()").then(function (r) { return r.json(); })
+        .then(function (d) { oUi.setProperty("/userInfo", d.value || d); })
+        .catch(function () { oUi.setProperty("/userInfo", { id: "local", name: "Local User", email: "", roles: [] }); });
+    },
+
+    _loadAICoreConfig: function () {
+      var oUi = this.getView().getModel("ui");
+      fetch("/odata/v4/chat/getAICoreConfig()").then(function (r) { return r.json(); })
+        .then(function (d) { oUi.setProperty("/aiCoreConfig", d.value || d); })
+        .catch(console.error);
+    },
+
+    _loadModels: function () {
+      var that = this, oView = this.getView(), oUi = oView.getModel("ui");
+      fetch("/odata/v4/chat/Models").then(function (r) { return r.json(); })
+        .then(function (d) {
+          var models = d.value || [];
+          oUi.setProperty("/availableModels", models);
+          if (models.length && !that._model) {
+            that._model = models[0].modelKey;
+            oUi.setProperty("/selectedModelName", models[0].name);
+            var btn = oView.byId("modelSelectButton");
+            if (btn) btn.setText(models[0].name);
           }
-        });
-      },
+        }).catch(console.error);
+    },
 
-      _loadUserInfo: function () {
-        const oUiModel = this.getView().getModel("ui");
+    _loadOAuth2Providers: function () {
+      var oUi = this.getView().getModel("ui");
+      fetch("/odata/v4/chat/OAuth2Providers").then(function (r) { return r.json(); })
+        .then(function (d) { oUi.setProperty("/oauth2Providers", d.value || []); })
+        .catch(console.error);
+    },
 
-        fetch("/odata/v4/chat/getUserInfo")
-          .then((res) => {
-            if (!res.ok) {
-              throw new Error("Failed to fetch user info");
-            }
-            return res.json();
-          })
-          .then((data) => {
-            if (data.value) {
-              oUiModel.setProperty("/userInfo", data.value);
-            } else if (data) {
-              oUiModel.setProperty("/userInfo", data);
-            }
-          })
-          .catch((err) => {
-            console.error("Failed to load user info:", err);
-            oUiModel.setProperty("/userInfo", {
-              id: "error",
-              name: "Error loading user",
-              email: "",
-              roles: [],
-            });
+    onNewChat: function () {
+      this._convId = null;
+      var oList = this.getView().byId("messageList");
+      if (oList) oList.removeAllItems();
+      var oInput = this.getView().byId("chatInput");
+      if (oInput) oInput.setValue("");
+      var oPage = this.getView().byId("chatPage");
+      if (oPage) oPage.setTitle("");
+      var oConvList = this.getView().byId("conversationList");
+      if (oConvList) oConvList.removeSelections(true);
+    },
+
+    onConversationSelect: function (oEvent) {
+      var oCtx = oEvent.getParameter("listItem").getBindingContext();
+      var sId = oCtx.getProperty("ID");
+      var sTitle = oCtx.getProperty("title");
+      var sModelKey = oCtx.getProperty("model");
+      var that = this;
+
+      this._convId = sId;
+      this.getView().byId("chatPage").setTitle(sTitle);
+
+      if (sModelKey) {
+        var oUi = this.getView().getModel("ui");
+        var found = (oUi.getProperty("/availableModels") || []).find(function (m) { return m.modelKey === sModelKey; });
+        if (found) {
+          this._model = found.modelKey;
+          oUi.setProperty("/selectedModelName", found.name);
+          var btn = this.getView().byId("modelSelectButton");
+          if (btn) btn.setText(found.name);
+        }
+      }
+
+      var oList = this.getView().byId("messageList");
+      oList.removeAllItems();
+
+      this.getView().getModel().bindList("/Conversations('" + sId + "')/messages", null, [new Sorter("createdAt", false)])
+        .requestContexts(0, 200).then(function (ctxs) {
+          ctxs.forEach(function (c) {
+            that._addMsg(c.getProperty("role"), c.getProperty("content"), c.getProperty("createdAt"), c.getProperty("ID"), c.getProperty("isEdited"));
           });
-      },
-
-      _loadModels: function () {
-        const oUiModel = this.getView().getModel("ui");
-
-        fetch("/odata/v4/chat/Models")
-          .then((res) => res.json())
-          .then((data) => {
-            oUiModel.setProperty("/availableModels", data.value || []);
-          })
-          .catch((err) => {
-            console.error("Failed to load models:", err);
-          });
-      },
-
-      _loadOAuth2Providers: function () {
-        const oUiModel = this.getView().getModel("ui");
-
-        fetch("/odata/v4/chat/OAuth2Providers")
-          .then((res) => res.json())
-          .then((data) => {
-            oUiModel.setProperty("/oauth2Providers", data.value || []);
-          })
-          .catch((err) => {
-            console.error("Failed to load OAuth2 providers:", err);
-          });
-      },
-
-      _validateDeploymentUrl: function (sUrl, sModelCategory) {
-        const oModel = this.getView().getModel();
-        const oAction = oModel.bindContext("/validateDeploymentUrl(...)");
-        oAction.setParameter("url", sUrl);
-        oAction.setParameter("modelCategory", sModelCategory);
-
-        return oAction.execute().then(() => {
-          const oResult = oAction.getBoundContext().getObject();
-          return oResult.value;
+          that._scrollBottom();
         });
-      },
+    },
 
-      _applySystemTheme: function () {
-        const isDark = window.matchMedia(
-          "(prefers-color-scheme: dark)",
-        ).matches;
-        Configuration.setTheme(isDark ? "sap_horizon_dark" : "sap_horizon");
-      },
+    _md: function (s) {
+      if (!s) return "";
+      if (typeof marked !== "undefined" && typeof DOMPurify !== "undefined") {
+        try { return DOMPurify.sanitize(marked.parse(s), { USE_PROFILES: { html: true } }); } catch (e) { }
+      }
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+    },
 
-      _loadAICoreConfig: function () {
-        const oUiModel = this.getView().getModel("ui");
-        fetch("/odata/v4/chat/getAICoreConfig")
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.value) {
-              oUiModel.setProperty("/aiCoreConfig", data.value);
-            }
-          })
-          .catch((err) => {
-            console.error("Failed to load AI Core config:", err);
-          });
-      },
+    _addMsg: function (role, content, createdAt, msgId, isEdited) {
+      var oList = this.getView().byId("messageList");
+      var isUser = role === "user";
+      var that = this;
+      var time = createdAt ? new Date(createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
-      _saveAICoreConfig: function (oConfig) {
-        const oUiModel = this.getView().getModel("ui");
-        fetch("/odata/v4/chat/saveAICoreConfig", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(oConfig),
-        })
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.value) {
-              oUiModel.setProperty("/aiCoreConfig", data.value);
-              MessageToast.show("AI Core configuration saved successfully");
-            }
-          })
-          .catch((err) => {
-            MessageToast.show("Failed to save AI Core configuration");
-            console.error("Failed to save AI Core config:", err);
-          });
-      },
+      var oCopy = mkBtn({
+        icon: "sap-icon://copy", type: "Transparent", tooltip: "Copy",
+        press: function () { navigator.clipboard.writeText(content).then(function () { MessageToast.show("Copied!"); }).catch(function () { MessageToast.show("Copy failed"); }); }
+      }).addStyleClass("ocaiActionBtn");
 
-      onAvatarPress: function () {
-        const oUiModel = this.getView().getModel("ui");
-        const oUserInfo = oUiModel.getProperty("/userInfo");
+      var oEdit = mkBtn({
+        icon: "sap-icon://edit", type: "Transparent", tooltip: "Edit",
+        press: function () { that._editDlg(msgId, content); }
+      }).addStyleClass("ocaiActionBtn");
 
-        const oDialog = new Dialog({
-          title: "User Profile",
-          contentWidth: "400px",
-          content: [
-            new VBox({
-              items: [
-                new HBox({
-                  justifyContent: "Center",
-                  items: [
-                    new sap.m.Avatar({
-                      displaySize: "XL",
-                      initials: oUserInfo.name
-                        ? oUserInfo.name.substring(0, 2).toUpperCase()
-                        : "??",
-                      backgroundColor: "Accent6",
-                    }),
-                  ],
-                }).addStyleClass("sapUiSmallMarginBottom"),
-                new VBox({
-                  items: [
-                    new Label({ text: "Name", design: "Bold" }),
-                    new Text({ text: "{ui>/userInfo/name}" }).addStyleClass(
-                      "sapUiSmallMarginBottom",
-                    ),
-                    new Label({ text: "Email", design: "Bold" }),
-                    new Text({ text: "{ui>/userInfo/email}" }).addStyleClass(
-                      "sapUiSmallMarginBottom",
-                    ),
-                    new Label({ text: "User ID", design: "Bold" }),
-                    new Text({ text: "{ui>/userInfo/id}" }).addStyleClass(
-                      "sapUiSmallMarginBottom",
-                    ),
-                    new Label({ text: "Roles", design: "Bold" }),
-                    new Text({
-                      text: {
-                        path: "ui>/userInfo/roles",
-                        formatter: function (aRoles) {
-                          return aRoles && aRoles.length > 0
-                            ? aRoles.join(", ")
-                            : "No roles assigned";
-                        },
-                      },
-                    }),
-                  ],
-                }),
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-          ],
-          beginButton: new Button({
-            text: "Close",
-            press: function () {
-              oDialog.close();
-            },
-          }),
-        });
+      var oRegen = mkBtn({
+        icon: "sap-icon://refresh", type: "Transparent", tooltip: "Regenerate",
+        press: function () { that._regen(msgId); }
+      }).addStyleClass("ocaiActionBtn");
 
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
+      var oActions = mkHBox(isUser ? [oCopy, oEdit] : [oCopy, oRegen, oEdit], "ocaiMessageActions");
+      oActions.setJustifyContent("End");
 
-      onOpenSettings: function () {
-        const oUiModel = this.getView().getModel("ui");
+      var aMeta = [mkTxt(time, "ocaiTimestamp")];
+      if (isEdited) aMeta.push(new ObjectStatus({ text: "edited", state: "Information" }).addStyleClass("sapUiTinyMarginBegin"));
 
-        const oBearerTokenInput = new TextArea({
-          value: "{ui>/aiCoreConfig/token}",
-          placeholder: "Bearer Token (JWT)",
-          rows: 4,
-          width: "100%",
-        });
+      var oBubble = mkVBox([
+        mkLbl(role, "ocaiRoleLabel").setDesign("Bold"),
+        new FormattedText({ htmlText: this._md(content) }).addStyleClass("ocaiMessageText"),
+        mkHBox(aMeta, "ocaiMessageMeta"),
+        oActions
+      ], "ocaiChatBubble " + (isUser ? "ocaiUserBubble" : "ocaiAssistantBubble"));
 
-        const oDialog = new Dialog({
-          title: "Settings",
-          contentWidth: "600px",
-          content: [
-            new Label({
-              text: "AI Core Bearer Token",
-              design: "Bold",
-            }).addStyleClass("sapUiSmallMarginTop"),
-            new VBox({
-              items: [
-                new Label({ text: "Authentication Token" }),
-                oBearerTokenInput,
-                new Button({
-                  text: "Save Token",
-                  type: "Emphasized",
-                  press: () => {
-                    const oConfig = {
-                      endpoint: "",
-                      resourceGroup: "default",
-                      token: oBearerTokenInput.getValue(),
-                    };
-                    this._saveAICoreConfig(oConfig);
-                  },
-                }).addStyleClass("sapUiSmallMarginTop"),
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-            new Label({ text: "Appearance", design: "Bold" }).addStyleClass(
-              "sapUiSmallMarginTop",
-            ),
-            new List({
-              mode: "SingleSelectMaster",
-              items: [
-                new StandardListItem({
-                  title: "System Default",
-                  customData: [new CustomData({ key: "val", value: "system" })],
-                }),
-                new StandardListItem({
-                  title: "Light Mode",
-                  customData: [new CustomData({ key: "val", value: "light" })],
-                }),
-                new StandardListItem({
-                  title: "Dark Mode",
-                  customData: [new CustomData({ key: "val", value: "dark" })],
-                }),
-              ],
-              selectionChange: (oEvt) => {
-                const sKey = oEvt
-                  .getParameter("listItem")
-                  .getCustomData()[0]
-                  .getValue();
-                oUiModel.setProperty("/currentTheme", sKey);
-                if (sKey === "system") this._applySystemTheme();
-                else
-                  Configuration.setTheme(
-                    sKey === "dark" ? "sap_horizon_dark" : "sap_horizon",
-                  );
-              },
-            }),
-            new Label({
-              text: "Model Configuration",
-              design: "Bold",
-            }).addStyleClass("sapUiSmallMarginTop"),
-            new List({
-              items: {
-                path: "ui>/availableModels",
-                template: new CustomListItem({
-                  content: new VBox({
-                    items: [
-                      new HBox({
-                        justifyContent: "SpaceBetween",
-                        alignItems: "Center",
-                        items: [
-                          new Text({ text: "{ui>name}", design: "Bold" }),
-                          new HBox({
-                            items: [
-                              new Button({
-                                icon: "sap-icon://edit",
-                                type: "Transparent",
-                                press: (oE) => {
-                                  const oCtx = oE
-                                    .getSource()
-                                    .getBindingContext("ui");
-                                  this._onOpenModelDialog(oCtx);
-                                },
-                              }),
-                              new Button({
-                                icon: "sap-icon://delete",
-                                type: "Transparent",
-                                press: (oE) => {
-                                  const oCtx = oE
-                                    .getSource()
-                                    .getBindingContext("ui");
-                                  const sID = oCtx.getProperty("ID");
-                                  const sName = oCtx.getProperty("name");
+      oList.addItem(new CustomListItem({ content: [oBubble] }).addStyleClass("ocaiMessageRow"));
+    },
 
-                                  sap.m.MessageBox.confirm(
-                                    `Are you sure you want to delete the model "${sName}"?`,
-                                    {
-                                      onClose: (oAction) => {
-                                        if (
-                                          oAction === sap.m.MessageBox.Action.OK
-                                        ) {
-                                          const oModel =
-                                            this.getView().getModel();
-                                          const oDeleteAction =
-                                            oModel.bindContext(
-                                              "/deleteModel(...)",
-                                            );
-                                          oDeleteAction.setParameter("ID", sID);
-                                          oDeleteAction
-                                            .execute()
-                                            .then(() => {
-                                              MessageToast.show(
-                                                "Model deleted successfully",
-                                              );
-                                              this._loadModels();
-                                            })
-                                            .catch((oError) => {
-                                              MessageToast.show(
-                                                "Error deleting model: " +
-                                                  oError.message,
-                                              );
-                                            });
-                                        }
-                                      },
-                                    },
-                                  );
-                                },
-                              }),
-                            ],
-                          }),
-                        ],
-                      }),
-                      new Text({
-                        text: "URL: {ui>deploymentUrl}",
-                      }).addStyleClass("sapUiTinyMarginTop"),
-                      new Text({
-                        text: "Prompt: {ui>systemPrompt}",
-                        wrapping: false,
-                      }).addStyleClass("sapUiTinyMarginTop"),
-                    ],
-                  }).addStyleClass("sapUiSmallMargin"),
-                }),
-              },
-            }),
-            new Button({
-              text: "Add New Model",
-              icon: "sap-icon://add",
-              press: () => this._onOpenModelDialog(),
-            }).addStyleClass("sapUiSmallMarginTop"),
-            new Label({
-              text: "OAuth2 Providers",
-              design: "Bold",
-            }).addStyleClass("sapUiSmallMarginTop"),
-            new List({
-              items: {
-                path: "ui>/oauth2Providers",
-                template: new CustomListItem({
-                  content: new VBox({
-                    items: [
-                      new HBox({
-                        justifyContent: "SpaceBetween",
-                        alignItems: "Center",
-                        items: [
-                          new Text({ text: "{ui>name}", design: "Bold" }),
-                          new HBox({
-                            items: [
-                              new Button({
-                                icon: "sap-icon://edit",
-                                type: "Transparent",
-                                press: (oE) => {
-                                  const oCtx = oE
-                                    .getSource()
-                                    .getBindingContext("ui");
-                                  this._onOpenProviderDialog(oCtx);
-                                },
-                              }),
-                              new Button({
-                                icon: "sap-icon://delete",
-                                type: "Transparent",
-                                press: (oE) => {
-                                  const oCtx = oE
-                                    .getSource()
-                                    .getBindingContext("ui");
-                                  const sID = oCtx.getProperty("ID");
-                                  const sName = oCtx.getProperty("name");
+    onSendMessage: function () {
+      var oInput = this.getView().byId("chatInput");
+      var sText = oInput.getValue().trim();
+      if (!sText) return;
+      var oUi = this.getView().getModel("ui");
+      if (oUi.getProperty("/isStreaming")) return;
+      if (!this._model) { MessageToast.show("Please select a model first"); return; }
 
-                                  sap.m.MessageBox.confirm(
-                                    `Are you sure you want to delete the OAuth2 provider "${sName}"?`,
-                                    {
-                                      onClose: (oAction) => {
-                                        if (
-                                          oAction === sap.m.MessageBox.Action.OK
-                                        ) {
-                                          const oModel =
-                                            this.getView().getModel();
-                                          const oDeleteAction =
-                                            oModel.bindContext(
-                                              "/deleteOAuth2Provider(...)",
-                                            );
-                                          oDeleteAction.setParameter("ID", sID);
-                                          oDeleteAction
-                                            .execute()
-                                            .then(() => {
-                                              MessageToast.show(
-                                                "OAuth2 provider deleted successfully",
-                                              );
-                                              this._loadOAuth2Providers();
-                                            })
-                                            .catch((oError) => {
-                                              MessageToast.show(
-                                                "Error deleting provider: " +
-                                                  oError.message,
-                                              );
-                                            });
-                                        }
-                                      },
-                                    },
-                                  );
-                                },
-                              }),
-                            ],
-                          }),
-                        ],
-                      }),
-                      new Text({ text: "URL: {ui>tokenUrl}" }).addStyleClass(
-                        "sapUiTinyMarginTop",
-                      ),
-                      new Text({
-                        text: "Description: {ui>description}",
-                      }).addStyleClass("sapUiTinyMarginTop"),
-                    ],
-                  }).addStyleClass("sapUiSmallMargin"),
-                }),
-              },
-            }),
-            new Button({
-              text: "Add OAuth2 Provider",
-              icon: "sap-icon://add",
-              press: () => this._onOpenProviderDialog(),
-            }).addStyleClass("sapUiSmallMarginTop"),
-          ],
-          beginButton: new Button({
-            text: "Close",
-            press: () => oDialog.close(),
-          }),
-        });
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
+      var that = this;
+      oInput.setValue("");
+      this._addMsg("user", sText, new Date().toISOString(), null, false);
+      this._scrollBottom();
+      oUi.setProperty("/isStreaming", true);
+      oUi.setProperty("/streamingText", "");
 
-      _onOpenModelDialog: function (oContext) {
-        const bEdit = !!oContext;
-        const oModel = this.getView().getModel();
+      var oOData = this.getView().getModel();
+      var oAct = oOData.bindContext("/sendMessage(...)");
+      oAct.setParameter("conversationId", this._convId);
+      oAct.setParameter("text", sText);
+      oAct.setParameter("model", this._model);
+      this._startStream();
 
-        const oKey = new Input({
-          placeholder: "Model Key (e.g., gpt-4)",
-          value: bEdit ? oContext.getProperty("modelKey") : "",
-          editable: !bEdit,
-        });
-        const oName = new Input({
-          placeholder: "Display Name",
-          value: bEdit ? oContext.getProperty("name") : "",
-        });
+      oAct.execute().then(function () {
+        that._stopStream();
+        var oCtx = oAct.getBoundContext();
+        var convId = oCtx.getProperty("conversation_ID");
+        if (!that._convId) { that._convId = convId; oOData.refresh(); }
+        that._addMsg("assistant", oCtx.getProperty("content"), oCtx.getProperty("createdAt"), oCtx.getProperty("ID"), false);
+        that._scrollBottom();
+      }).catch(function (e) { that._stopStream(); MessageToast.show("Error: " + e.message); });
+    },
 
-        const oUrlValidationText = new Text({
-          text: "",
-        }).addStyleClass("sapUiTinyMarginTop");
+    _startStream: function () {
+      var oUi = this.getView().getModel("ui");
+      var msgs = ["<i>Analyzing...</i>", "<i>Processing...</i>", "<i>Generating response...</i>", "<i>Almost ready...</i>"];
+      var i = 0;
+      this._streamInterval = setInterval(function () {
+        if (i < msgs.length) oUi.setProperty("/streamingText", msgs[i++]);
+      }, 700);
+    },
 
-        const validateUrl = () => {
-          const sUrl = oUrl.getValue();
-          const sCategory = oModelCategorySelect.getSelectedKey();
-          if (sUrl && sCategory) {
-            this._validateDeploymentUrl(sUrl, sCategory)
-              .then((oResult) => {
-                if (oResult.valid) {
-                  oUrlValidationText.setText("✓ " + oResult.message);
-                  oUrlValidationText.removeStyleClass("errorText");
-                  oUrlValidationText.addStyleClass("successText");
-                } else {
-                  oUrlValidationText.setText("⚠ " + oResult.message);
-                  oUrlValidationText.removeStyleClass("successText");
-                  oUrlValidationText.addStyleClass("errorText");
-                  if (oResult.suggestedUrl) {
-                    oUrl.setValueState("Warning");
-                    oUrl.setValueStateText(
-                      "Suggested: " + oResult.suggestedUrl,
-                    );
-                  }
-                }
-              })
-              .catch(() => {
-                oUrlValidationText.setText("");
-              });
+    _stopStream: function () {
+      if (this._streamInterval) { clearInterval(this._streamInterval); this._streamInterval = null; }
+      var oUi = this.getView().getModel("ui");
+      oUi.setProperty("/isStreaming", false);
+      oUi.setProperty("/streamingText", "");
+    },
+
+    onStopStreaming: function () { this._stopStream(); MessageToast.show("Stopped"); },
+
+    _scrollBottom: function () {
+      var that = this;
+      setTimeout(function () {
+        var s = that.getView().byId("scrollContainer");
+        if (s) s.scrollTo(0, 999999, 300);
+      }, 150);
+    },
+
+    onSearchConversations: function (e) {
+      var q = e.getParameter("newValue") || e.getParameter("value") || "";
+      var b = this.getView().byId("conversationList").getBinding("items");
+      b.filter(q ? [new Filter("title", FilterOperator.Contains, q)] : []);
+    },
+
+    onDeleteConversation: function (e) {
+      e.stopPropagation();
+      var oCtx = e.getSource().getParent().getParent().getParent().getBindingContext();
+      var sId = oCtx.getProperty("ID"), sTitle = oCtx.getProperty("title"), that = this;
+      MessageBox.confirm("Delete \"" + sTitle + "\"?", {
+        onClose: function (a) {
+          if (a !== MessageBox.Action.OK) return;
+          that.getView().getModel().delete("/Conversations('" + sId + "')")
+            .then(function () { MessageToast.show("Deleted"); if (that._convId === sId) that.onNewChat(); })
+            .catch(function (err) { MessageToast.show("Error: " + err.message); });
+        }
+      });
+    },
+
+    onEditTitle: function (e) {
+      e.stopPropagation();
+      var oCtx = e.getSource().getParent().getParent().getParent().getBindingContext();
+      var sId = oCtx.getProperty("ID"), that = this;
+      var oInput = mkInput({ value: oCtx.getProperty("title"), width: "100%" });
+      var oDlg = new Dialog({
+        title: "Rename", contentWidth: "400px",
+        content: [mkVBox([mkLbl("Title"), oInput], "sapUiSmallMargin")],
+        beginButton: mkBtn({
+          text: "Save", type: "Emphasized", press: function () {
+            fetch("/odata/v4/chat/Conversations('" + sId + "')", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: oInput.getValue() })
+            })
+              .then(function () { MessageToast.show("Renamed"); that.getView().getModel().refresh(); oDlg.close(); })
+              .catch(function (err) { MessageToast.show("Error: " + err.message); });
           }
+        }),
+        endButton: mkBtn({ text: "Cancel", press: function () { oDlg.close(); } })
+      });
+      this.getView().addDependent(oDlg);
+      oDlg.open();
+    },
+
+    onExportConversation: function (e) {
+      e.stopPropagation();
+      var sId = e.getSource().getParent().getParent().getParent().getBindingContext().getProperty("ID");
+      var oAct = this.getView().getModel().bindContext("/exportConversation(...)");
+      oAct.setParameter("conversationId", sId);
+      oAct.execute().then(function () {
+        var sData = oAct.getBoundContext().getProperty("value");
+        var url = URL.createObjectURL(new Blob([sData], { type: "application/json" }));
+        var a = document.createElement("a"); a.href = url; a.download = "conv-" + sId.substring(0, 8) + ".json";
+        a.click(); URL.revokeObjectURL(url); MessageToast.show("Exported");
+      }).catch(function (err) { MessageToast.show("Export failed: " + err.message); });
+    },
+
+    onImportConversation: function () {
+      var that = this;
+      var fi = document.createElement("input"); fi.type = "file"; fi.accept = ".json";
+      fi.onchange = function (e) {
+        var f = e.target.files[0]; if (!f) return;
+        var r = new FileReader();
+        r.onload = function (ev) {
+          var oAct = that.getView().getModel().bindContext("/importConversation(...)");
+          oAct.setParameter("data", ev.target.result);
+          oAct.execute().then(function () { MessageToast.show("Imported"); that.getView().getModel().refresh(); })
+            .catch(function (err) { MessageToast.show("Import failed: " + err.message); });
         };
+        r.readAsText(f);
+      };
+      fi.click();
+    },
 
-        const oModelCategorySelect = new sap.m.Select({
-          selectedKey: bEdit
-            ? oContext.getProperty("modelCategory")
-            : "sap-abap",
-          items: [
-            new sap.ui.core.Item({ key: "sap-abap", text: "SAP ABAP" }),
-            new sap.ui.core.Item({
-              key: "claude-anthropic",
-              text: "Claude Anthropic",
-            }),
-            new sap.ui.core.Item({ key: "openai-gpt", text: "OpenAI GPT" }),
-            new sap.ui.core.Item({ key: "custom", text: "Custom" }),
-          ],
-          change: validateUrl,
-        });
+    _editDlg: function (msgId, content) {
+      if (!msgId) return;
+      var that = this;
+      var oTA = new TextArea({ value: content, rows: 5, width: "100%" });
+      var oDlg = new Dialog({
+        title: "Edit Message", contentWidth: "500px",
+        content: [mkVBox([oTA], "sapUiSmallMargin")],
+        beginButton: mkBtn({
+          text: "Save", type: "Emphasized", press: function () {
+            var oAct = that.getView().getModel().bindContext("/editMessage(...)");
+            oAct.setParameter("messageId", msgId); oAct.setParameter("newContent", oTA.getValue());
+            oAct.execute().then(function () { MessageToast.show("Updated"); that.getView().getModel().refresh(); oDlg.close(); })
+              .catch(function (err) { MessageToast.show("Error: " + err.message); });
+          }
+        }),
+        endButton: mkBtn({ text: "Cancel", press: function () { oDlg.close(); } })
+      });
+      this.getView().addDependent(oDlg);
+      oDlg.open();
+    },
 
-        const oUrl = new Input({
-          placeholder: "Deployment URL",
-          value: bEdit ? oContext.getProperty("deploymentUrl") : "",
-          change: validateUrl,
-        });
-        const oPrompt = new TextArea({
-          placeholder: "System Prompt (optional)",
-          rows: 3,
-          width: "100%",
-          value: bEdit ? oContext.getProperty("systemPrompt") : "",
-        });
-
-        const oAuthTypeSelect = new sap.m.Select({
-          selectedKey: bEdit ? oContext.getProperty("authType") : "bearer",
-          items: [
-            new sap.ui.core.Item({
-              key: "bearer",
-              text: "Bearer Token (AI Core)",
-            }),
-            new sap.ui.core.Item({
-              key: "oauth2",
-              text: "OAuth2 Client Credentials",
-            }),
-            new sap.ui.core.Item({ key: "none", text: "No Authentication" }),
-          ],
-          change: (oEvent) => {
-            const sAuthType = oEvent.getParameter("selectedItem").getKey();
-            oOAuth2Box.setVisible(sAuthType === "oauth2");
-          },
-        });
-
-        const oUseProviderCheckbox = new sap.m.CheckBox({
-          text: "Use OAuth2 Provider",
-          selected: false,
-          select: (oEvent) => {
-            const bSelected = oEvent.getParameter("selected");
-            oProviderSelect.setVisible(bSelected);
-            oOAuth2DirectBox.setVisible(!bSelected);
-          },
-        });
-
-        const oProviderSelect = new sap.m.Select({
-          visible: false,
-          items: {
-            path: "ui>/oauth2Providers",
-            template: new sap.ui.core.Item({
-              key: "{ui>ID}",
-              text: "{ui>name}",
-            }),
-          },
-        });
-
-        const oTokenUrl = new Input({
-          placeholder: "Token URL (e.g., https://auth.example.com/oauth/token)",
-          value: bEdit ? oContext.getProperty("tokenUrl") : "",
-        });
-        const oClientId = new Input({
-          placeholder: "Client ID",
-          value: bEdit ? oContext.getProperty("clientId") : "",
-        });
-        const oClientSecret = new Input({
-          placeholder: bEdit
-            ? "Client Secret (leave empty to keep current)"
-            : "Client Secret",
-          type: "Password",
-          value: "",
-        });
-        const oScope = new Input({
-          placeholder: "Scope (optional)",
-          value: bEdit ? oContext.getProperty("scope") : "",
-        });
-
-        const oOAuth2DirectBox = new VBox({
-          visible: true,
-          items: [
-            new Label({ text: "Token URL" }),
-            oTokenUrl,
-            new Label({ text: "Client ID" }),
-            oClientId,
-            new Label({ text: "Client Secret" }),
-            oClientSecret,
-            new Label({ text: "Scope" }),
-            oScope,
-          ],
-        }).addStyleClass("sapUiSmallMarginTop");
-
-        const oOAuth2Box = new VBox({
-          visible: bEdit
-            ? oContext.getProperty("authType") === "oauth2"
-            : false,
-          items: [oUseProviderCheckbox, oProviderSelect, oOAuth2DirectBox],
-        }).addStyleClass("sapUiSmallMarginTop");
-
-        const oTemperature = new sap.m.StepInput({
-          value: bEdit ? oContext.getProperty("temperature") : 0.7,
-          min: 0,
-          max: 2,
-          step: 0.1,
-          displayValuePrecision: 2,
-          width: "100%",
-        });
-
-        const oMaxTokens = new sap.m.StepInput({
-          value: bEdit ? oContext.getProperty("maxTokens") : 2000,
-          min: 1,
-          max: 32000,
-          step: 100,
-          width: "100%",
-        });
-
-        const oAdvancedBox = new VBox({
-          items: [
-            new Label({ text: "Temperature" }),
-            oTemperature,
-            new Label({ text: "Max Tokens" }),
-            oMaxTokens,
-          ],
-        }).addStyleClass("sapUiSmallMarginTop");
-
-        const oDialog = new Dialog({
-          title: bEdit ? "Edit Model" : "Add New AI Model",
-          contentWidth: "600px",
-          content: [
-            new VBox({
-              items: [
-                new Label({ text: "Model Key" }),
-                oKey,
-                new Label({ text: "Display Name" }),
-                oName,
-                new Label({ text: "Model Category" }),
-                oModelCategorySelect,
-                new Label({ text: "Deployment URL" }),
-                oUrl,
-                oUrlValidationText,
-                new Label({ text: "System Prompt" }),
-                oPrompt,
-                new Label({ text: "Authentication Type" }),
-                oAuthTypeSelect,
-                oOAuth2Box,
-                new Label({
-                  text: "Advanced Parameters",
-                  design: "Bold",
-                }).addStyleClass("sapUiSmallMarginTop"),
-                oAdvancedBox,
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-          ],
-          beginButton: new Button({
-            text: bEdit ? "Save" : "Add",
-            type: "Emphasized",
-            press: () => {
-              const sAuthType = oAuthTypeSelect.getSelectedKey();
-              const bUseProvider = oUseProviderCheckbox.getSelected();
-              const sProviderId = bUseProvider
-                ? oProviderSelect.getSelectedKey()
-                : null;
-
-              const oData = {
-                key: oKey.getValue(),
-                name: oName.getValue(),
-                modelCategory: oModelCategorySelect.getSelectedKey(),
-                deploymentUrl: oUrl.getValue(),
-                systemPrompt: oPrompt.getValue(),
-                authType: sAuthType,
-                tokenUrl:
-                  sAuthType === "oauth2" && !bUseProvider
-                    ? oTokenUrl.getValue()
-                    : "",
-                clientId:
-                  sAuthType === "oauth2" && !bUseProvider
-                    ? oClientId.getValue()
-                    : "",
-                clientSecret:
-                  sAuthType === "oauth2" && !bUseProvider
-                    ? oClientSecret.getValue()
-                    : "",
-                scope:
-                  sAuthType === "oauth2" && !bUseProvider
-                    ? oScope.getValue()
-                    : "",
-                oauth2ProviderId: sProviderId,
-                temperature: oTemperature.getValue(),
-                maxTokens: oMaxTokens.getValue(),
-                topP: 1.0,
-                frequencyPenalty: 0.0,
-                presencePenalty: 0.0,
-              };
-
-              oDialog.setBusy(true);
-
-              if (bEdit) {
-                const sID = oContext.getProperty("ID");
-                const oAction = oModel.bindContext("/updateModel(...)");
-                oAction.setParameter("ID", sID);
-                oAction.setParameter("name", oData.name);
-                oAction.setParameter("modelCategory", oData.modelCategory);
-                oAction.setParameter("deploymentUrl", oData.deploymentUrl);
-                oAction.setParameter("systemPrompt", oData.systemPrompt);
-                oAction.setParameter("authType", oData.authType);
-                oAction.setParameter("tokenUrl", oData.tokenUrl);
-                oAction.setParameter("clientId", oData.clientId);
-                oAction.setParameter("clientSecret", oData.clientSecret);
-                oAction.setParameter("scope", oData.scope);
-                oAction.setParameter("temperature", oData.temperature);
-                oAction.setParameter("maxTokens", oData.maxTokens);
-                oAction.setParameter("topP", oData.topP);
-                oAction.setParameter(
-                  "frequencyPenalty",
-                  oData.frequencyPenalty,
-                );
-                oAction.setParameter("presencePenalty", oData.presencePenalty);
-
-                oAction
-                  .execute()
-                  .then(() => {
-                    oDialog.close();
-                    MessageToast.show("Model updated successfully");
-                    this._loadModels();
-                  })
-                  .catch((oError) => {
-                    oDialog.setBusy(false);
-                    MessageToast.show(
-                      "Error updating model: " + oError.message,
-                    );
-                  });
-              } else {
-                const oAction = oModel.bindContext("/createModel(...)");
-                oAction.setParameter("key", oData.key);
-                oAction.setParameter("name", oData.name);
-                oAction.setParameter("modelCategory", oData.modelCategory);
-                oAction.setParameter("deploymentUrl", oData.deploymentUrl);
-                oAction.setParameter("systemPrompt", oData.systemPrompt);
-                oAction.setParameter("authType", oData.authType);
-                oAction.setParameter("tokenUrl", oData.tokenUrl);
-                oAction.setParameter("clientId", oData.clientId);
-                oAction.setParameter("clientSecret", oData.clientSecret);
-                oAction.setParameter("scope", oData.scope);
-                oAction.setParameter(
-                  "oauth2ProviderId",
-                  oData.oauth2ProviderId,
-                );
-                oAction.setParameter("temperature", oData.temperature);
-                oAction.setParameter("maxTokens", oData.maxTokens);
-                oAction.setParameter("topP", oData.topP);
-                oAction.setParameter(
-                  "frequencyPenalty",
-                  oData.frequencyPenalty,
-                );
-                oAction.setParameter("presencePenalty", oData.presencePenalty);
-
-                oAction
-                  .execute()
-                  .then(() => {
-                    oDialog.close();
-                    MessageToast.show("Model added successfully");
-                    this._loadModels();
-                  })
-                  .catch((oError) => {
-                    oDialog.setBusy(false);
-                    MessageToast.show("Error adding model: " + oError.message);
-                  });
-              }
-            },
-          }),
-          endButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
-
-      _onOpenProviderDialog: function (oContext) {
-        const bEdit = !!oContext;
-        const oModel = this.getView().getModel();
-
-        const oName = new Input({
-          placeholder: "Provider Name",
-          value: bEdit ? oContext.getProperty("name") : "",
-        });
-
-        const oDescription = new TextArea({
-          placeholder: "Description (optional)",
-          rows: 2,
-          value: bEdit ? oContext.getProperty("description") : "",
-        });
-
-        const oTokenUrl = new Input({
-          placeholder: "Token URL",
-          value: bEdit ? oContext.getProperty("tokenUrl") : "",
-        });
-
-        const oClientId = new Input({
-          placeholder: "Client ID",
-          value: bEdit ? oContext.getProperty("clientId") : "",
-        });
-
-        const oClientSecret = new Input({
-          placeholder: bEdit
-            ? "Client Secret (leave empty to keep current)"
-            : "Client Secret",
-          type: "Password",
-          value: "",
-        });
-
-        const oScope = new Input({
-          placeholder: "Scope (optional)",
-          value: bEdit ? oContext.getProperty("scope") : "",
-        });
-
-        const oDialog = new Dialog({
-          title: bEdit ? "Edit OAuth2 Provider" : "Add OAuth2 Provider",
-          contentWidth: "500px",
-          content: [
-            new VBox({
-              items: [
-                new Label({ text: "Name" }),
-                oName,
-                new Label({ text: "Description" }),
-                oDescription,
-                new Label({ text: "Token URL" }),
-                oTokenUrl,
-                new Label({ text: "Client ID" }),
-                oClientId,
-                new Label({ text: "Client Secret" }),
-                oClientSecret,
-                new Label({ text: "Scope" }),
-                oScope,
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-          ],
-          beginButton: new Button({
-            text: bEdit ? "Save" : "Add",
-            type: "Emphasized",
-            press: () => {
-              const oData = {
-                name: oName.getValue(),
-                description: oDescription.getValue(),
-                tokenUrl: oTokenUrl.getValue(),
-                clientId: oClientId.getValue(),
-                clientSecret: oClientSecret.getValue(),
-                scope: oScope.getValue(),
-              };
-
-              oDialog.setBusy(true);
-
-              if (bEdit) {
-                const sID = oContext.getProperty("ID");
-                const oAction = oModel.bindContext(
-                  "/updateOAuth2Provider(...)",
-                );
-                oAction.setParameter("ID", sID);
-                oAction.setParameter("name", oData.name);
-                oAction.setParameter("description", oData.description);
-                oAction.setParameter("tokenUrl", oData.tokenUrl);
-                oAction.setParameter("clientId", oData.clientId);
-                oAction.setParameter("clientSecret", oData.clientSecret);
-                oAction.setParameter("scope", oData.scope);
-
-                oAction
-                  .execute()
-                  .then(() => {
-                    oDialog.close();
-                    MessageToast.show("OAuth2 provider updated successfully");
-                    this._loadOAuth2Providers();
-                  })
-                  .catch((oError) => {
-                    oDialog.setBusy(false);
-                    MessageToast.show(
-                      "Error updating provider: " + oError.message,
-                    );
-                  });
-              } else {
-                const oAction = oModel.bindContext(
-                  "/createOAuth2Provider(...)",
-                );
-                oAction.setParameter("name", oData.name);
-                oAction.setParameter("description", oData.description);
-                oAction.setParameter("tokenUrl", oData.tokenUrl);
-                oAction.setParameter("clientId", oData.clientId);
-                oAction.setParameter("clientSecret", oData.clientSecret);
-                oAction.setParameter("scope", oData.scope);
-
-                oAction
-                  .execute()
-                  .then(() => {
-                    oDialog.close();
-                    MessageToast.show("OAuth2 provider added successfully");
-                    this._loadOAuth2Providers();
-                  })
-                  .catch((oError) => {
-                    oDialog.setBusy(false);
-                    MessageToast.show(
-                      "Error adding provider: " + oError.message,
-                    );
-                  });
-              }
-            },
-          }),
-          endButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
-
-      onSelectModel: function () {
-        const oDialog = new Dialog({
-          title: "Select AI Model",
-          content: new List({
-            mode: "SingleSelectMaster",
-            selectionChange: (oEvent) => {
-              const sModel = oEvent
-                .getParameter("listItem")
-                .getBindingContext("ui")
-                .getProperty("modelKey");
-              this._selectedModel = sModel;
-              this.getView().byId("modelSelectButton").setText(sModel);
-              if (this._selectedConversationId) {
-                this.getView()
-                  .byId("chatPage")
-                  .getBindingContext()
-                  .setProperty("model", sModel);
-              }
-              oDialog.close();
-            },
-            items: {
-              path: "ui>/availableModels",
-              template: new StandardListItem({
-                title: "{ui>name}",
-                description: "{ui>modelKey}",
-              }),
-            },
-          }),
-          beginButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
-
-      onNewChat: function () {
-        this._stopStreaming();
-        this._selectedConversationId = null;
-        this.getView().byId("chatPage").setBindingContext(null);
-        this.getView().byId("messageList").unbindItems();
-        this.getView().byId("conversationList").removeSelections();
-
-        const oUiModel = this.getView().getModel("ui");
-        const aModels = oUiModel.getProperty("/availableModels");
-
-        if (aModels && aModels.length > 0) {
-          this._selectedModel = aModels[0].modelKey;
-          this.getView().byId("modelSelectButton").setText(aModels[0].modelKey);
-        } else {
-          this._selectedModel = null;
-          this.getView().byId("modelSelectButton").setText("No model");
+    _regen: function (msgId) {
+      if (!msgId) return;
+      var that = this;
+      MessageBox.confirm("Regenerate this response?", {
+        onClose: function (a) {
+          if (a !== MessageBox.Action.OK) return;
+          var oAct = that.getView().getModel().bindContext("/regenerateMessage(...)");
+          oAct.setParameter("messageId", msgId);
+          that.getView().byId("chatPage").setBusy(true);
+          oAct.execute().then(function () {
+            MessageToast.show("Regenerated"); that.getView().getModel().refresh();
+            that.getView().byId("chatPage").setBusy(false);
+          }).catch(function (err) { MessageToast.show("Error: " + err.message); that.getView().byId("chatPage").setBusy(false); });
         }
-      },
+      });
+    },
 
-      onConversationSelect: function (oEvent) {
-        this._stopStreaming();
-        const oItem = oEvent.getParameter("listItem");
-        const oContext = oItem.getBindingContext();
-        if (!oContext) return;
+    onAvatarPress: function () {
+      var info = this.getView().getModel("ui").getProperty("/userInfo");
+      var oDlg = new Dialog({
+        title: "User Information",
+        content: [mkVBox([
+          mkHBox([mkLbl("Name: "), mkTxt(info.name || "N/A")], "sapUiSmallMarginBottom"),
+          mkHBox([mkLbl("Email: "), mkTxt(info.email || "N/A")], "sapUiSmallMarginBottom"),
+          mkHBox([mkLbl("ID: "), mkTxt(info.id || "N/A")])
+        ], "sapUiSmallMargin")],
+        endButton: mkBtn({ text: "Close", press: function () { oDlg.close(); } })
+      });
+      this.getView().addDependent(oDlg);
+      oDlg.open();
+    },
 
-        this._selectedConversationId = oContext.getProperty("ID");
-        this._selectedModel = oContext.getProperty("model");
-        this.getView()
-          .byId("modelSelectButton")
-          .setText(this._selectedModel || "No model");
-
-        const oChatPage = this.getView().byId("chatPage");
-        oChatPage.setBindingContext(oContext);
-        this._bindMessages(oContext);
-      },
-
-      _stopStreaming: function () {
-        if (this._streamingInterval) {
-          clearInterval(this._streamingInterval);
-          this._streamingInterval = null;
+    onSelectModel: function () {
+      var oUi = this.getView().getModel("ui");
+      var aModels = oUi.getProperty("/availableModels");
+      if (!aModels || aModels.length === 0) {
+        MessageToast.show("No models available. Check your configuration.");
+        return;
+      }
+      var that = this;
+      var oListModel = new JSONModel({ models: aModels });
+      var oDlg = new SelectDialog({
+        title: "Select AI Model",
+        confirm: function (oEvent) {
+          var oSel = oEvent.getParameter("selectedItem");
+          if (oSel) {
+            that._model = oSel.getDescription();
+            oUi.setProperty("/selectedModelName", oSel.getTitle());
+            var btn = that.getView().byId("modelSelectButton");
+            if (btn) btn.setText(oSel.getTitle());
+          }
+        },
+        search: function (oEvent) {
+          var sVal = oEvent.getParameter("value");
+          var oFilter = new Filter("name", FilterOperator.Contains, sVal);
+          oEvent.getParameter("itemsBinding").filter([oFilter]);
         }
-        this.getView().getModel("ui").setProperty("/isStreaming", false);
-        this.getView().getModel("ui").setProperty("/streamingText", "");
-        this.getView().byId("chatPage").setBusy(false);
-      },
+      });
+      oListModel.setSizeLimit(500);
+      oDlg.setModel(oListModel);
+      oDlg.bindAggregation("items", {
+        path: "/models",
+        template: new StandardListItem({ title: "{name}", description: "{modelKey}", info: "{modelCategory}" })
+      });
+      this.getView().addDependent(oDlg);
+      oDlg.open();
+    },
 
-      onStopStreaming: function () {
-        this._stopStreaming();
-        this.getView().getModel().refresh();
-      },
+    onOpenSettings: function () {
+      if (this._settingsDlg) { this._settingsDlg.destroy(); this._settingsDlg = null; }
+      this._settingsDlg = this._buildSettingsDlg();
+      this.getView().addDependent(this._settingsDlg);
+      this._settingsDlg.open();
+    },
 
-      _bindMessages: function (oContext) {
-        console.log("[_bindMessages] Binding messages for context:", oContext);
-        console.log("[_bindMessages] Context path:", oContext.getPath());
+    _buildSettingsDlg: function () {
+      var oUi = this.getView().getModel("ui"), that = this;
+      var oDarkSwitch = new Switch({
+        state: oUi.getProperty("/darkMode"),
+        customTextOn: "ON",
+        customTextOff: "OFF"
+      });
+      var oLang = new Select({
+        width: "100%",
+        selectedKey: oUi.getProperty("/language"),
+        items: [
+          new Item({ key: "en", text: "English" }),
+          new Item({ key: "fr", text: "Français" }),
+          new Item({ key: "de", text: "Deutsch" }),
+          new Item({ key: "es", text: "Español" }),
+          new Item({ key: "it", text: "Italiano" }),
+          new Item({ key: "pt", text: "Português" }),
+          new Item({ key: "ja", text: "日本語" }),
+          new Item({ key: "zh_CN", text: "中文 (简体)" })
+        ]
+      });
+      var oPrompt = new TextArea({
+        value: oUi.getProperty("/systemPrompt"),
+        rows: 3, width: "100%", placeholder: "System prompt (optional)"
+      });
+      var oTemp = mkInput({ value: String(oUi.getProperty("/temperature")), type: "Number", width: "100%" });
+      var oMax = mkInput({ value: String(oUi.getProperty("/maxTokens")), type: "Number", width: "100%" });
+      var oEp = mkInput({ value: "{ui>/aiCoreConfig/endpoint}", placeholder: "https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/...", width: "100%" });
+      var oRg = mkInput({ value: "{ui>/aiCoreConfig/resourceGroup}", placeholder: "default", width: "100%" });
+      var oTk = mkInput({ value: "{ui>/aiCoreConfig/token}", placeholder: "Bearer token (optional)", type: "Password", width: "100%" });
+      var oDlg = new Dialog({
+        title: i18n(that.getView(), "settings"), contentWidth: "520px",
+        content: [mkVBox([
+          mkLbl(i18n(that.getView(), "theme")),
+          oDarkSwitch,
+          mkLbl(i18n(that.getView(), "language")).addStyleClass("sapUiSmallMarginTop"),
+          oLang,
+          mkLbl(i18n(that.getView(), "systemPrompt")).addStyleClass("sapUiSmallMarginTop"),
+          oPrompt,
+          mkLbl(i18n(that.getView(), "temperature")).addStyleClass("sapUiSmallMarginTop"),
+          oTemp,
+          mkLbl(i18n(that.getView(), "maxTokens")).addStyleClass("sapUiSmallMarginTop"),
+          oMax,
+          mkLbl(i18n(that.getView(), "aiCoreEndpoint")).addStyleClass("sapUiSmallMarginTop"),
+          oEp,
+          mkLbl(i18n(that.getView(), "resourceGroup")).addStyleClass("sapUiSmallMarginTop"),
+          oRg,
+          mkLbl(i18n(that.getView(), "bearerToken")).addStyleClass("sapUiSmallMarginTop"),
+          oTk
+        ], "sapUiSmallMargin")],
+        beginButton: mkBtn({
+          text: i18n(that.getView(), "save"), type: "Emphasized", press: function () {
+            oUi.setProperty("/darkMode", oDarkSwitch.getState());
+            oUi.setProperty("/systemPrompt", oPrompt.getValue());
+            oUi.setProperty("/temperature", parseFloat(oTemp.getValue()) || 0.7);
+            oUi.setProperty("/maxTokens", parseInt(oMax.getValue()) || 2048);
+            var sLang = oLang.getSelectedKey();
+            oUi.setProperty("/language", sLang);
+            localStorage.setItem("ocai-language", sLang);
+            that._applyTheme();
+            var oAct = that.getView().getModel().bindContext("/saveAICoreConfig(...)");
+            oAct.setParameter("endpoint", oEp.getValue());
+            oAct.setParameter("resourceGroup", oRg.getValue());
+            oAct.setParameter("token", oTk.getValue());
+            oAct.execute().then(function () {
+              MessageToast.show("Settings saved");
+              oDlg.close();
+              var url = new URL(window.location.href);
+              url.searchParams.set("sap-language", sLang);
+              window.location.href = url.toString();
+            }).catch(function () {
+              MessageToast.show("Settings saved (local)");
+              oDlg.close();
+              var url = new URL(window.location.href);
+              url.searchParams.set("sap-language", sLang);
+              window.location.href = url.toString();
+            });
+          }
+        }),
+        endButton: mkBtn({ text: i18n(that.getView(), "cancel"), press: function () { oDlg.close(); } }),
+        afterClose: function () { oDlg.destroy(); that._settingsDlg = null; }
+      });
+      oDlg.setModel(oUi, "ui");
+      return oDlg;
+    },
 
-        const oMessageList = this.getView().byId("messageList");
-        const FormattedText = sap.m.FormattedText;
+    onAddModel: function () {
+      this._modelForm(null);
+    },
 
-        oMessageList.unbindItems();
+    onOpenModels: function () {
+      if (!this._modelsDlg) { this._modelsDlg = this._buildModelsDlg(); this.getView().addDependent(this._modelsDlg); }
+      this._refreshModelsList();
+      this._modelsDlg.open();
+    },
 
-        oMessageList.bindItems({
-          path: oContext.getPath() + "/messages",
-          sorter: new Sorter("createdAt", false),
-          template: new CustomListItem({
-            content: new HBox({
-              justifyContent: "{= ${role} === 'user' ? 'End' : 'Start' }",
-              items: [
-                new VBox({
-                  items: [
-                    new HBox({
-                      justifyContent: "SpaceBetween",
-                      alignItems: "Center",
-                      items: [
-                        new Label({ text: "{role}", design: "Bold" }),
-                        new Button({
-                          icon: "sap-icon://copy",
-                          type: "Transparent",
-                          press: this.onCopyMessage.bind(this),
-                        }),
-                      ],
-                    }).addStyleClass("sapUiTinyMarginBottom"),
-                    new FormattedText({
-                      htmlText: {
-                        parts: [{ path: "content" }, { path: "role" }],
-                        formatter: this.formatMessageContent.bind(this),
-                      },
-                      width: "100%",
-                    }),
-                    new Text({
-                      text: "{path: 'createdAt', type: 'sap.ui.model.type.DateTime', formatOptions: {style: 'short'}}",
-                    }).addStyleClass("chatTimestamp"),
-                  ],
-                })
-                  .addStyleClass("chatBubble")
-                  .addStyleClass(
-                    "{= ${role} === 'user' ? 'userBubble' : 'assistantBubble' }",
-                  ),
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-          }).addStyleClass("messageRow"),
-          events: {
-            change: () => this._scrollToBottom(),
-            dataReceived: () => this._scrollToBottom(),
-          },
+    _buildModelsDlg: function () {
+      var that = this;
+      this._modelsList = new List({ noDataText: "No models configured", growing: true, growingThreshold: 20 });
+      var oDlg = new Dialog({
+        title: "Manage AI Models", contentWidth: "680px", contentHeight: "480px",
+        content: [this._modelsList],
+        beginButton: mkBtn({ text: "Add Model", type: "Emphasized", icon: "sap-icon://add", press: function () { that._modelForm(null); } }),
+        endButton: mkBtn({ text: "Close", press: function () { oDlg.close(); } })
+      });
+      return oDlg;
+    },
+
+    _refreshModelsList: function () {
+      var that = this, oList = this._modelsList;
+      if (!oList) return;
+      oList.removeAllItems();
+      fetch("/odata/v4/chat/Models").then(function (r) { return r.json(); }).then(function (d) {
+        (d.value || []).forEach(function (m) {
+          oList.addItem(new CustomListItem({
+            content: [
+              mkHBox([
+                mkVBox([
+                  mkTxt(m.name).addStyleClass("ocaiModelName"),
+                  mkTxt((CAT[m.modelCategory] || m.modelCategory) + " \u2022 " + m.modelKey).addStyleClass("ocaiModelMeta"),
+                  mkTxt(m.deploymentUrl || "").addStyleClass("ocaiModelUrl")
+                ]),
+                mkHBox([
+                  mkBtn({ icon: "sap-icon://edit", type: "Transparent", tooltip: "Edit", press: function () { that._modelForm(m); } }),
+                  mkBtn({ icon: "sap-icon://test", type: "Transparent", tooltip: "Test Auth", press: function () { that._testAuth(m.ID); } }),
+                  mkBtn({ icon: "sap-icon://delete", type: "Transparent", tooltip: "Delete", press: function () { that._delModel(m.ID, m.name); } })
+                ])
+              ]).setJustifyContent("SpaceBetween").setAlignItems("Center").setWidth("100%").addStyleClass("sapUiSmallMarginBeginEnd sapUiTinyMarginTopBottom")
+            ]
+          }));
         });
-        this._scrollToBottom();
-      },
+      }).catch(console.error);
+    },
 
-      formatMessageContent: function (sContent, sRole) {
-        if (sRole === "user") {
-          return sContent
-            ? sContent.replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            : "";
+    _testAuth: function (sId) {
+      var oAct = this.getView().getModel().bindContext("/testModelAuth(...)");
+      oAct.setParameter("ID", sId);
+      oAct.execute().then(function () {
+        var msg = oAct.getBoundContext().getProperty("value");
+        MessageBox.information(msg || "Test completed");
+      }).catch(function (err) { MessageToast.show("Test failed: " + err.message); });
+    },
+
+    _delModel: function (sId, sName) {
+      var that = this;
+      MessageBox.confirm("Delete model \"" + sName + "\"?", {
+        onClose: function (a) {
+          if (a !== MessageBox.Action.OK) return;
+          var oAct = that.getView().getModel().bindContext("/deleteModel(...)");
+          oAct.setParameter("ID", sId);
+          oAct.execute().then(function () {
+            MessageToast.show("Model deleted"); that._refreshModelsList(); that._loadModels();
+          }).catch(function (err) { MessageToast.show("Error: " + err.message); });
         }
+      });
+    },
 
-        if (!sContent) return "";
+    _modelForm: function (oModel) {
+      var that = this, isEdit = !!oModel;
+      var oProviders = this.getView().getModel("ui").getProperty("/oauth2Providers") || [];
 
-        if (!window.marked || !window.DOMPurify) {
-          return sContent;
-        }
+      var oKey = mkInput({ value: oModel ? oModel.modelKey : "", placeholder: "e.g. gpt-4o", width: "100%", enabled: !isEdit });
+      var oName = mkInput({ value: oModel ? oModel.name : "", placeholder: "Display name", width: "100%" });
+      var oCat = new Select({
+        width: "100%", selectedKey: oModel ? oModel.modelCategory : "sap-abap",
+        items: Object.keys(CAT).map(function (k) { return new Item({ key: k, text: CAT[k] }); })
+      });
+      var oUrl = mkInput({ value: oModel ? oModel.deploymentUrl : "", placeholder: "https://...", width: "100%" });
+      var oSys = new TextArea({ value: oModel ? (oModel.systemPrompt || "") : "", rows: 3, width: "100%", placeholder: "System prompt (optional)" });
+      var oAuth = new Select({
+        width: "100%", selectedKey: oModel ? oModel.authType : "bearer",
+        items: [new Item({ key: "bearer", text: "Bearer Token" }), new Item({ key: "oauth2", text: "OAuth2 Client Credentials" }), new Item({ key: "none", text: "No Authentication" })]
+      });
+      var oTokenUrl = mkInput({ value: oModel ? (oModel.tokenUrl || "") : "", placeholder: "OAuth2 Token URL", width: "100%" });
+      var oClientId = mkInput({ value: oModel ? (oModel.clientId || "") : "", placeholder: "Client ID", width: "100%" });
+      var oSecret = mkInput({ value: "", placeholder: isEdit ? "Leave empty to keep current" : "Client Secret / API Key", type: "Password", width: "100%" });
 
-        try {
-          let html = window.marked.parse(sContent);
-
-          html = window.DOMPurify.sanitize(html, {
-            ALLOWED_TAGS: [
-              "p",
-              "br",
-              "strong",
-              "em",
-              "u",
-              "h1",
-              "h2",
-              "h3",
-              "h4",
-              "h5",
-              "h6",
-              "ul",
-              "ol",
-              "li",
-              "code",
-              "pre",
-              "blockquote",
-              "a",
-              "table",
-              "thead",
-              "tbody",
-              "tr",
-              "th",
-              "td",
-            ],
-            ALLOWED_ATTR: ["href", "class", "target", "rel"],
-          });
-
-          return html;
-        } catch (error) {
-          console.error("Error converting markdown:", error);
-          return sContent;
-        }
-      },
-
-      _scrollToBottom: function () {
-        setTimeout(() => {
-          const oScrollContainer = this.getView().byId("scrollContainer");
-          const oDomRef = oScrollContainer
-            ? oScrollContainer.getDomRef()
-            : null;
-          if (oDomRef) oDomRef.scrollTop = oDomRef.scrollHeight;
-        }, 300);
-      },
-
-      _scrollToBottomImmediate: function () {
-        const oScrollContainer = this.getView().byId("scrollContainer");
-        const oDomRef = oScrollContainer ? oScrollContainer.getDomRef() : null;
-        if (oDomRef) {
-          oDomRef.scrollTop = oDomRef.scrollHeight;
-        }
-      },
-
-      onSendMessage: function () {
-        const oInput = this.getView().byId("chatInput");
-        const sText = oInput.getValue();
-        if (!sText) return;
-
-        if (!this._selectedModel) {
-          sap.m.MessageBox.error(
-            "Please select a model first. Go to Settings to add a model.",
-          );
-          return;
-        }
-
-        const oModel = this.getView().getModel();
-        const oUiModel = this.getView().getModel("ui");
-        const oChatPage = this.getView().byId("chatPage");
-
-        oInput.setValue("");
-
-        oUiModel.setProperty("/isStreaming", true);
-        oUiModel.setProperty("/streamingText", "");
-
-        const sStartConvId = this._selectedConversationId;
-
-        fetch("/api/chat/stream", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            conversationId: this._selectedConversationId,
-            text: sText,
-            model: this._selectedModel,
-          }),
-        })
-          .then((response) => {
-            if (!response.ok) {
-              throw new Error("Network response was not ok");
+      var oDlg = new Dialog({
+        title: isEdit ? "Edit Model" : "Add Model", contentWidth: "580px",
+        content: [mkVBox([
+          mkLbl("Model Key *"), oKey,
+          mkLbl("Display Name *").addStyleClass("sapUiSmallMarginTop"), oName,
+          mkLbl("Category").addStyleClass("sapUiSmallMarginTop"), oCat,
+          mkLbl("Deployment URL *").addStyleClass("sapUiSmallMarginTop"), oUrl,
+          mkLbl("System Prompt").addStyleClass("sapUiSmallMarginTop"), oSys,
+          mkLbl("Authentication").addStyleClass("sapUiSmallMarginTop"), oAuth,
+          mkLbl("Token URL").addStyleClass("sapUiSmallMarginTop"), oTokenUrl,
+          mkLbl("Client ID").addStyleClass("sapUiSmallMarginTop"), oClientId,
+          mkLbl(isEdit ? "Client Secret (leave blank to keep)" : "Client Secret / API Key").addStyleClass("sapUiSmallMarginTop"), oSecret
+        ], "sapUiSmallMargin")],
+        beginButton: mkBtn({
+          text: isEdit ? "Update" : "Create", type: "Emphasized", press: function () {
+            if (!oKey.getValue() || !oName.getValue() || !oUrl.getValue()) {
+              MessageToast.show("Model Key, Name and URL are required"); return;
             }
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let streamedText = "";
-
-            const readStream = () => {
-              reader.read().then(({ done, value }) => {
-                if (done) {
-                  oUiModel.setProperty("/isStreaming", false);
-                  oUiModel.setProperty("/streamingText", "");
-
-                  oModel.refresh();
-
-                  if (!sStartConvId) {
-                    setTimeout(() => {
-                      const oConvList = this.getView().byId("conversationList");
-                      const aItems = oConvList.getItems();
-                      if (aItems.length > 0) {
-                        oConvList.setSelectedItem(aItems[0]);
-                        const oContext = aItems[0].getBindingContext();
-                        this._selectedConversationId =
-                          oContext.getProperty("ID");
-                        this._bindMessages(oContext);
-                        oChatPage.setBindingContext(oContext);
-                      }
-                      setTimeout(() => this._scrollToBottom(), 300);
-                    }, 500);
-                  } else {
-                    const oContext = oChatPage.getBindingContext();
-                    if (oContext) {
-                      this._bindMessages(oContext);
-                    }
-                    setTimeout(() => this._scrollToBottom(), 300);
-                  }
-                  return;
-                }
-
-                const chunk = decoder.decode(value, { stream: true });
-                const lines = chunk.split("\n");
-
-                for (const line of lines) {
-                  if (line.startsWith("data: ")) {
-                    try {
-                      const data = JSON.parse(line.substring(6));
-
-                      if (data.error) {
-                        oUiModel.setProperty("/isStreaming", false);
-                        sap.m.MessageBox.error(data.error, {
-                          title: "Error",
-                          actions: [sap.m.MessageBox.Action.CLOSE],
-                        });
-                        return;
-                      }
-
-                      if (data.done) {
-                        if (data.conversationId && !sStartConvId) {
-                          this._selectedConversationId = data.conversationId;
-                        }
-                      } else if (data.content) {
-                        streamedText += data.content;
-                        const htmlContent = this.formatMessageContent(
-                          streamedText,
-                          "assistant",
-                        );
-                        oUiModel.setProperty("/streamingText", htmlContent);
-                        this._scrollToBottomImmediate();
-                      }
-                    } catch (e) {
-                      console.error("Error parsing SSE data:", e);
-                    }
-                  }
-                }
-
-                readStream();
-              });
+            var params = {
+              key: oKey.getValue(), name: oName.getValue(), modelCategory: oCat.getSelectedKey(),
+              deploymentUrl: oUrl.getValue(), systemPrompt: oSys.getValue(),
+              authType: oAuth.getSelectedKey(), tokenUrl: oTokenUrl.getValue(),
+              clientId: oClientId.getValue(), clientSecret: oSecret.getValue(),
+              temperature: 0.7, maxTokens: 2000, topP: 1.0, frequencyPenalty: 0.0, presencePenalty: 0.0
             };
+            var actionName = isEdit ? "/updateModel(...)" : "/createModel(...)";
+            var oAct = that.getView().getModel().bindContext(actionName);
+            if (isEdit) oAct.setParameter("ID", oModel.ID);
+            Object.keys(params).forEach(function (k) { oAct.setParameter(k, params[k]); });
+            oAct.execute().then(function () {
+              MessageToast.show(isEdit ? "Model updated" : "Model created");
+              that._refreshModelsList(); that._loadModels(); oDlg.close();
+            }).catch(function (err) { MessageToast.show("Error: " + err.message); });
+          }
+        }),
+        endButton: mkBtn({ text: "Cancel", press: function () { oDlg.close(); } })
+      });
+      this.getView().addDependent(oDlg);
+      oDlg.open();
+    }
 
-            readStream();
-          })
-          .catch((oError) => {
-            oUiModel.setProperty("/isStreaming", false);
-            MessageToast.show("Error: " + oError.message);
-          });
-      },
-
-      onCopyMessage: function (oEvent) {
-        const sText = oEvent
-          .getSource()
-          .getBindingContext()
-          .getProperty("content");
-        navigator.clipboard
-          .writeText(sText)
-          .then(() => MessageToast.show("Copied to clipboard"));
-      },
-
-      onEditTitle: function (oEvent) {
-        const oContext = oEvent.getSource().getBindingContext();
-        const sCurrentTitle = oContext.getProperty("title");
-        const oInput = new Input({ value: sCurrentTitle });
-        const oDialog = new Dialog({
-          title: "Edit Title",
-          content: oInput,
-          beginButton: new Button({
-            text: "Save",
-            press: () => {
-              oContext.setProperty("title", oInput.getValue());
-              oDialog.close();
-            },
-          }),
-          endButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-        oDialog.open();
-      },
-
-      onDeleteConversation: function (oEvent) {
-        const oContext = oEvent.getSource().getBindingContext();
-        const sId = oContext.getProperty("ID");
-        oContext.delete().then(() => {
-          MessageToast.show("Deleted");
-          if (this._selectedConversationId === sId) this.onNewChat();
-        });
-      },
-
-      onExportConversation: function (oEvent) {
-        const oContext = oEvent.getSource().getBindingContext();
-        const sId = oContext.getProperty("ID");
-        const sTitle = oContext.getProperty("title");
-
-        const oModel = this.getView().getModel();
-        const oAction = oModel.bindContext("/exportConversation(...)");
-        oAction.setParameter("conversationId", sId);
-
-        oAction
-          .execute()
-          .then(() => {
-            const oResult = oAction.getBoundContext().getObject();
-            const sJson = oResult.value;
-
-            const blob = new Blob([sJson], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `${sTitle.replace(/[^a-z0-9]/gi, "_")}_export.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-
-            MessageToast.show("Conversation exported successfully");
-          })
-          .catch((oError) => {
-            MessageToast.show(
-              "Error exporting conversation: " + oError.message,
-            );
-          });
-      },
-
-      onImportConversation: function () {
-        const oFileUploader = new sap.ui.unified.FileUploader({
-          fileType: ["json"],
-          change: (oEvent) => {
-            const oFile = oEvent.getParameter("files")[0];
-            if (oFile) {
-              const reader = new FileReader();
-              reader.onload = (e) => {
-                const sContent = e.target.result;
-
-                const oModel = this.getView().getModel();
-                const oAction = oModel.bindContext("/importConversation(...)");
-                oAction.setParameter("data", sContent);
-
-                oAction
-                  .execute()
-                  .then(() => {
-                    MessageToast.show("Conversation imported successfully");
-                    oModel.refresh();
-                    oDialog.close();
-                  })
-                  .catch((oError) => {
-                    MessageToast.show(
-                      "Error importing conversation: " + oError.message,
-                    );
-                  });
-              };
-              reader.readAsText(oFile);
-            }
-          },
-        });
-
-        const oDialog = new Dialog({
-          title: "Import Conversation",
-          content: [
-            new VBox({
-              items: [
-                new Text({ text: "Select a JSON file to import:" }),
-                oFileUploader,
-              ],
-            }).addStyleClass("sapUiSmallMargin"),
-          ],
-          beginButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
-
-      onEditMessage: function (oEvent) {
-        const oContext = oEvent.getSource().getBindingContext();
-        const sId = oContext.getProperty("ID");
-        const sContent = oContext.getProperty("content");
-
-        const oTextArea = new TextArea({
-          value: sContent,
-          rows: 5,
-          width: "100%",
-        });
-
-        const oDialog = new Dialog({
-          title: "Edit Message",
-          content: [
-            new VBox({
-              items: [oTextArea],
-            }).addStyleClass("sapUiSmallMargin"),
-          ],
-          beginButton: new Button({
-            text: "Save",
-            type: "Emphasized",
-            press: () => {
-              const sNewContent = oTextArea.getValue();
-
-              const oModel = this.getView().getModel();
-              const oAction = oModel.bindContext("/editMessage(...)");
-              oAction.setParameter("messageId", sId);
-              oAction.setParameter("newContent", sNewContent);
-
-              oAction
-                .execute()
-                .then(() => {
-                  MessageToast.show("Message edited successfully");
-                  oModel.refresh();
-                  oDialog.close();
-                })
-                .catch((oError) => {
-                  MessageToast.show("Error editing message: " + oError.message);
-                });
-            },
-          }),
-          endButton: new Button({
-            text: "Cancel",
-            press: () => oDialog.close(),
-          }),
-        });
-
-        this.getView().addDependent(oDialog);
-        oDialog.open();
-      },
-
-      onRegenerateMessage: function (oEvent) {
-        const oContext = oEvent.getSource().getBindingContext();
-        const sId = oContext.getProperty("ID");
-
-        sap.m.MessageBox.confirm(
-          "Are you sure you want to regenerate this response?",
-          {
-            onClose: (oAction) => {
-              if (oAction === sap.m.MessageBox.Action.OK) {
-                const oModel = this.getView().getModel();
-                const oActionBinding = oModel.bindContext(
-                  "/regenerateMessage(...)",
-                );
-                oActionBinding.setParameter("messageId", sId);
-
-                this.getView().byId("chatPage").setBusy(true);
-
-                oActionBinding
-                  .execute()
-                  .then(() => {
-                    MessageToast.show("Message regenerated successfully");
-                    oModel.refresh();
-                    this.getView().byId("chatPage").setBusy(false);
-                  })
-                  .catch((oError) => {
-                    MessageToast.show(
-                      "Error regenerating message: " + oError.message,
-                    );
-                    this.getView().byId("chatPage").setBusy(false);
-                  });
-              }
-            },
-          },
-        );
-      },
-    });
-  },
-);
+  });
+});

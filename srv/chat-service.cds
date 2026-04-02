@@ -81,6 +81,7 @@ service ChatService {
 
     function exportConversation(conversationId: UUID)                                 returns String;
     action   importConversation(data: String)                                         returns Conversations;
+    action   clearConversation(conversationId: UUID)                                  returns Boolean;
 
     action   editMessage(messageId: UUID, newContent: String)                         returns Messages;
     action   regenerateMessage(messageId: UUID)                                       returns Messages;

@@ -1,12 +1,15 @@
-sap.ui.define(["sap/ui/core/UIComponent"], function (UIComponent) {
+sap.ui.define([
+  "sap/ui/core/UIComponent"
+], function (UIComponent) {
   "use strict";
 
-  return UIComponent.extend("sap.cap.ai.chat.Component", {
+  return UIComponent.extend("sap.cap.ai.chat", {
     metadata: {
-      manifest: "json",
+      manifest: "json"
     },
+
     init: function () {
       UIComponent.prototype.init.apply(this, arguments);
-    },
+    }
   });
 });

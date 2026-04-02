@@ -1,31 +1,32 @@
 <!doctype html>
-<html>
+<html lang="en">
 
 <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OpenCAP AI Chat Studio</title>
-    <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.8/dist/purify.min.js"></script>
-
-    <script id="sap-ui-bootstrap" src="https://ui5.sap.com/resources/sap-ui-core.js" data-sap-ui-theme="sap_horizon"
-        data-sap-ui-libs="sap.m, sap.f, sap.ui.layout" data-sap-ui-compatVersion="edge" data-sap-ui-async="true"
-        data-sap-ui-onInit="module:sap/ui/core/ComponentSupport"
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+    <script id="sap-ui-bootstrap" src="https://ui5.sap.com/1.132.1/resources/sap-ui-core.js"
+        data-sap-ui-theme="sap_horizon" data-sap-ui-libs="sap.m,sap.f,sap.ui.layout,sap.ui.core,sap.ui.unified"
+        data-sap-ui-compatVersion="edge" data-sap-ui-async="true" data-sap-ui-frameOptions="trusted"
+        data-sap-ui-language="en" data-sap-ui-onInit="module:sap/ui/core/ComponentSupport"
         data-sap-ui-resourceroots='{"sap.cap.ai.chat": "./"}'></script>
     <style>
         html,
         body,
-        #content,
-        #container,
-        #container-chat {
-            height: 100% !important;
+        #content {
+            height: 100%;
             margin: 0;
+            padding: 0;
+            overflow: hidden;
         }
     </style>
     <link rel="stylesheet" type="text/css" href="style.css" />
 </head>
 
 <body class="sapUiBody" id="content">
-    <div data-sap-ui-component data-name="sap.cap.ai.chat" data-id="container" data-settings='{"id" : "chat"}'></div>
+    <div data-sap-ui-component data-name="sap.cap.ai.chat" data-id="container" data-settings='{"id":"chat"}'></div>
 </body>
 
 </html>
