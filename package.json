@@ -22,7 +22,7 @@
     "@sap/cds": "^9.7.1",
     "@sap/cds-fiori": "^2.2.0",
     "@sap/hana-client": "^2.27.23",
-    "dompurify": "^3.3.1",
+    "dompurify": "^3.4.11",
     "express": "^5.2.1",
     "marked": "^17.0.3"
   },
